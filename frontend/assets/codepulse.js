@@ -33,7 +33,9 @@ let heroFrame = 0;
 
 const html = value => String(value ?? '').replace(/[&<>"']/g, c =>
   ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
-const serviceLabel = name => /^hackathon\s*ps$/i.test(name || '') ? 'Demo Commerce' : (name || 'Unknown service');
+const serviceLabel = name => /^(hackathon\s*ps|demo\s*commerce)$/i.test(name || '')
+  ? 'Fault Studio'
+  : (services.find(service => service.name === name)?.display_name || name || 'Unknown service');
 const pretty = value => String(value ?? '').replace(/_/g, ' ');
 const date = value => value && !Number.isNaN(Date.parse(value))
   ? new Date(value).toLocaleString([], {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'}) : '—';
@@ -95,7 +97,8 @@ function overview() {
   const bySeverity = stats.by_severity ?? {};
   const healthy = services.filter(service => service.health?.status === 'UP').length;
   const serviceCount = services.length;
-  const serviceName = serviceCount === 1 ? (services[0].name === 'Default' ? 'Configured backend' : serviceLabel(services[0].name))
+  const serviceName = serviceCount === 1 ? (services[0].name === 'Default' && serviceLabel('Default') === 'Default'
+    ? 'Configured backend' : serviceLabel(services[0].name))
     : `${serviceCount} monitored services`;
   const rows = services.map(service => [
     html(serviceLabel(service.name)), badge(service.health?.status || 'Unknown'), date(service.last_success)
