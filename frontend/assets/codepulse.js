@@ -106,10 +106,14 @@ function overview() {
   const status = healthy === serviceCount && serviceCount ? 'All monitored services operational'
     : `${healthy} of ${serviceCount} services operational`;
   const hero = `<div class="hero-stage">
-    <section class="diagnostics-hero">
+    <section class="diagnostics-hero" data-head-mode="loading">
       <div class="hero-art" aria-hidden="true">
         <div class="hero-angle"></div>
         <div class="hero-front"></div>
+        <div class="hero-gaze">
+          <div class="hero-gaze-body"></div>
+          <div class="hero-gaze-head"></div>
+        </div>
       </div>
       <div class="hero-copy">
         <p class="hero-eyebrow"><span aria-hidden="true"></span>${html(serviceName)}</p>
@@ -334,6 +338,7 @@ async function render(animate = false) {
     if (current !== generation) return;
     renderHTML(main, markup);
     updateHeroScroll();
+    prepareDoctorHero();
     if (animate) {
       main.classList.remove('enter');
       requestAnimationFrame(() => main.classList.add('enter'));
@@ -366,6 +371,70 @@ function scheduleHeroScroll() {
     updateHeroScroll();
   });
 }
+
+const reducedGazeMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let gazeFrame = 0;
+let gazePointer;
+let doctorModule;
+let doctorHead;
+
+function renderGaze(hero) {
+  const normalize = (value, size) => Math.max(-1, Math.min(1, value / size * 2 - 1));
+  const x = gazePointer ? normalize(gazePointer.clientX, innerWidth) : 0;
+  const y = gazePointer ? normalize(gazePointer.clientY, innerHeight) : 0;
+  const active = doctorHead?.turn(hero.querySelector('.hero-gaze-head'), x, y);
+  hero.dataset.headMode = active ? '3d' : 'image';
+}
+
+function prepareDoctorHero() {
+  const hero = main.querySelector('.diagnostics-hero');
+  if (!hero) return;
+  if (doctorHead) {
+    renderGaze(hero);
+    return;
+  }
+  doctorModule ??= import('/assets/doctor-head-3d.js?v=steady-3d').then(module => {
+    doctorHead = module.createDoctorHead();
+  }).catch(() => {});
+  void doctorModule.then(() => {
+    if (hero.isConnected) renderGaze(hero);
+  });
+}
+
+function lookTowardPointer({clientX, clientY}) {
+  gazePointer = {clientX, clientY};
+  if (gazeFrame) return;
+  gazeFrame = requestAnimationFrame(() => {
+    gazeFrame = 0;
+    const hero = main.querySelector('.diagnostics-hero');
+    if (hero && doctorHead) renderGaze(hero);
+  });
+}
+
+function resetGaze() {
+  cancelAnimationFrame(gazeFrame);
+  gazeFrame = 0;
+  gazePointer = undefined;
+  const hero = main.querySelector('.diagnostics-hero');
+  if (hero && doctorHead) renderGaze(hero);
+}
+
+window.addEventListener('pointermove', event => {
+  if (event.pointerType !== 'touch' && !reducedGazeMotion.matches) lookTowardPointer(event);
+}, {passive:true});
+window.addEventListener('pointerdown', event => {
+  if (event.pointerType === 'touch' && !event.target.closest('a, button, input, select, textarea')) {
+    lookTowardPointer(event);
+  }
+}, {passive:true});
+document.documentElement.addEventListener('pointerleave', event => {
+  if (event.pointerType !== 'touch') resetGaze();
+}, {passive:true});
+window.addEventListener('blur', resetGaze);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) resetGaze();
+});
+reducedGazeMotion.addEventListener('change', resetGaze);
 
 function navigate(url) {
   setBellOpen(false);
