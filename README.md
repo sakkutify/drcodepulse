@@ -74,11 +74,10 @@ Open the dashboard at **http://localhost:8001**
 
 ## GitHub incident reports
 
-The report target defaults to this repository. Set `PR_TARGET_REPO` to override it and `TARGET_URL` to point at the log source:
+Fault Studio supplies demo logs at the existing `hackathonps.onrender.com` endpoint. Its manually approved incident reports target `sakkutify/faultstudio`. For other sources, `PR_TARGET_REPO` sets the report destination and defaults to this repository.
 
 ```dotenv
 TARGET_URL=https://hackathonps.onrender.com
-PR_TARGET_REPO=https://github.com/sakkutify/drcodepulse
 ```
 
 Set `GITHUB_TOKEN` as a secret for a GitHub credential with Contents and Pull requests write access to the target repository. Set a separate strong `PR_OPERATOR_TOKEN` as a secret. An operator enters this key when approving a report. The GitHub credential stays on the server.

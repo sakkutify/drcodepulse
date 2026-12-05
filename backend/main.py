@@ -30,6 +30,8 @@ logger = logging.getLogger("healer.main")
 
 POLL_INTERVAL_SECONDS = int(os.getenv("POLL_INTERVAL", "30"))
 PR_OPERATOR_TOKEN = os.getenv("PR_OPERATOR_TOKEN", "")
+FAULT_STUDIO_REPO = "https://github.com/sakkutify/faultstudio"
+FAULT_STUDIO_URL = "https://hackathonps.onrender.com"
 PR_TARGET_REPO = (
     os.getenv("PR_TARGET_REPO", "").strip()
     or "https://github.com/sakkutify/drcodepulse"
@@ -212,6 +214,13 @@ app.add_middleware(
 
 # ── REST endpoints ────────────────────────────────────────────────────────────
 
+def is_fault_studio(service_name: str, service_url: str = "") -> bool:
+    name = "".join(service_name.casefold().split())
+    return name in {"hackathonps", "democommerce", "faultstudio"} or (
+        service_url.rstrip("/").casefold() == FAULT_STUDIO_URL
+    )
+
+
 @app.get("/api/services")
 async def list_services():
     """Return all configured services with their live health status."""
@@ -220,6 +229,7 @@ async def list_services():
         health = await poller.fetch_health(svc["url"])
         results.append({
             "name": svc["name"],
+            "display_name": "Fault Studio" if is_fault_studio(svc["name"], svc["url"]) else svc["name"],
             "url": svc["url"],
             "health": health,
             "last_success": poller.last_success.get(svc["name"]),
@@ -251,6 +261,14 @@ async def resolve_incident(incident_id: int):
         raise HTTPException(status_code=404, detail="Incident not found")
     await manager.broadcast({"type": "resolved", "incident_id": incident_id})
     return {"ok": True}
+
+
+def incident_pr_repo(incident: dict) -> str:
+    name = incident["service_name"]
+    service_url = next((service["url"] for service in SERVICES if service["name"] == name), "")
+    if is_fault_studio(name, service_url):
+        return FAULT_STUDIO_REPO
+    return PR_TARGET_REPO
 
 
 def missing_pr_settings() -> List[str]:
@@ -290,7 +308,7 @@ async def preview_incident_pr(incident_id: int):
         raise HTTPException(status_code=404, detail="Incident not found")
     missing = missing_pr_settings()
     return {
-        "repo": PR_TARGET_REPO,
+        "repo": incident_pr_repo(incident),
         "pr_status": incident["pr_status"],
         "pr_url": incident["pr_url"],
         "pr_number": incident["pr_number"],
@@ -320,7 +338,7 @@ async def manual_create_pr(incident_id: int, x_pr_operator_token: Optional[str] 
         raise HTTPException(status_code=409, detail="A PR already exists or is being created")
 
     pr_jobs.add(incident_id)
-    start_background(_create_pr_for_incident(incident_id, incident, PR_TARGET_REPO))
+    start_background(_create_pr_for_incident(incident_id, incident, incident_pr_repo(incident)))
     return {"ok": True, "message": "PR creation started"}
 
 
