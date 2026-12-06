@@ -106,7 +106,8 @@ function overview() {
   const status = healthy === serviceCount && serviceCount ? 'All monitored services operational'
     : `${healthy} of ${serviceCount} services operational`;
   const hero = `<div class="hero-stage">
-    <section class="diagnostics-hero" data-head-mode="loading">
+    <section class="diagnostics-hero editorial-hero" data-head-mode="loading">
+      <div class="hero-log-wall" data-log-wall aria-hidden="true"></div>
       <div class="hero-art" aria-hidden="true">
         <div class="hero-angle"></div>
         <div class="hero-front"></div>
@@ -116,13 +117,11 @@ function overview() {
         </div>
       </div>
       <div class="hero-copy">
-        <p class="hero-eyebrow"><span aria-hidden="true"></span>${html(serviceName)}</p>
-        <h1>Diagnostics <span>overview</span></h1>
-        <p class="hero-status">${html(status)}</p>
-        <div class="hero-actions">
-          <a href="/incidents" data-nav>Explore incidents <span aria-hidden="true">↗</span></a>
-          ${link('/logs','Open log explorer')}
-        </div>
+        <p class="hero-eyebrow"><span aria-hidden="true"></span>${html(serviceName)} · Log diagnostics</p>
+        <h1>Read the signal. <span>Trace the failure.</span></h1>
+        <a class="editorial-hero-link" href="/logs" data-nav>Open log explorer <span aria-hidden="true">↗</span></a>
+        <p class="hero-status">Follow incoming events from the first warning to the incident behind it.</p>
+        <p class="editorial-health">${html(status)}</p>
       </div>
     </section>
   </div>`;
@@ -137,8 +136,102 @@ function overview() {
   </a>`).join('');
   const health = table(['Service', 'Status', 'Last sync'], rows, 'No services configured.');
   const mix = severityRing(bySeverity);
-  return hero + metrics + `<div class="overview-grid">${panel('Recent incidents', recent || empty('No incidents yet.'), link('/incidents','View all'))}
+  const runningLogs = `<section class="running-logs" aria-labelledby="running-log-title">
+    <header><div><h2 id="running-log-title">Recent log events</h2><p data-log-source>Latest captured logs</p></div>
+      <div class="running-log-actions">
+        <button type="button" data-log-pause>Pause backdrop</button>
+        ${link('/logs', 'View all logs')}
+      </div>
+    </header>
+    <div data-log-cards>${empty('Loading log events…')}</div>
+  </section>`;
+  return hero + runningLogs + metrics + `<div class="overview-grid">${panel('Recent incidents', recent || empty('No incidents yet.'), link('/incidents','View all'))}
     <div>${panel('Service health', health)}${panel('Severity distribution', mix)}</div></div>`;
+}
+
+let overviewLogs = [];
+let overviewLogSource = '';
+let overviewLogState = 'loading';
+let overviewLogRequest;
+let backdropPaused = false;
+
+function logStripCard(entry, interactive) {
+  const level = String(entry.level || 'Unknown').toUpperCase();
+  const severityClass = ['ERROR', 'WARN', 'INFO'].includes(level) ? level.toLowerCase() : 'other';
+  const label = entry.error_type && entry.error_type !== 'NONE' ? pretty(entry.error_type) : entry.service || 'Log event';
+  const content = `<span class="log-card-meta"><span class="log-card-level ${severityClass}">${html(level)}</span>
+    <time>${html(date(entry.timestamp))}</time></span>
+    <strong>${html(label)}</strong><span class="log-card-message">${html(entry.message)}</span>`;
+  return interactive && entry.trace_id
+    ? `<a class="running-log-card" href="${html(traceURL(entry.trace_id, entry.source_service))}" data-nav>${content}</a>`
+    : `<div class="running-log-card">${content}</div>`;
+}
+
+function syncLogPauseButtons() {
+  const action = backdropPaused ? 'Resume' : 'Pause';
+  document.querySelectorAll('[data-log-pause]').forEach(button => {
+    button.disabled = !overviewLogs.length;
+    if (button.classList.contains('workspace-log-toggle')) {
+      button.setAttribute('aria-label', `${action} log backdrop`);
+      button.title = `${action} log backdrop`;
+      button.querySelector('.ui-icon').textContent = backdropPaused ? 'play_arrow' : 'pause';
+    } else {
+      button.textContent = `${action} backdrop`;
+    }
+  });
+}
+
+function renderRecentLogs() {
+  const cards = main.querySelector('[data-log-cards]');
+  if (!cards) return;
+  main.querySelector('[data-log-source]').textContent = overviewLogSource || 'Latest captured logs';
+  if (!overviewLogs.length) {
+    const message = {loading: 'Loading log events…', empty: 'Waiting for new log events.', error: 'Log events are temporarily unavailable.'};
+    renderHTML(cards, empty(message[overviewLogState]));
+    return;
+  }
+  const row = overviewLogs.slice(0, 3).map(entry => logStripCard(entry, true)).join('');
+  renderHTML(cards, `<div class="running-log-row">${row}</div>`);
+}
+
+function logBackdrop() {
+  if (!overviewLogs.length) return '';
+  const columns = [0, 1, 2].map(column => {
+    const stack = overviewLogs.filter((_, index) => index % 3 === column);
+    const entries = stack.length ? stack : overviewLogs;
+    const tiles = Array.from({length: 4}, (_, index) => logStripCard(entries[index % entries.length], false)).join('');
+    const repeated = `<div class="hero-log-stack">${tiles}</div>`.repeat(3);
+    return `<div class="hero-log-column"><div class="hero-log-track">${repeated}</div></div>`;
+  }).join('');
+  return `<div class="hero-log-grid">${columns}</div>`;
+}
+
+function renderLogBackdrops(walls) {
+  const markup = logBackdrop();
+  for (const wall of walls) {
+    wall.classList.toggle('is-paused', backdropPaused);
+    renderHTML(wall, markup);
+  }
+}
+
+function refreshRunningLogs() {
+  if (overviewLogRequest) return;
+  const source = services.find(service => serviceLabel(service.name) === 'Fault Studio');
+  overviewLogSource = source ? `${serviceLabel(source.name)} · Latest captured logs` : '';
+  overviewLogRequest = api(href('/api/logs', {service: source?.name, limit: 12}))
+    .then(({logs}) => {
+      const next = Array.isArray(logs) ? logs : [];
+      if (JSON.stringify(next) === JSON.stringify(overviewLogs) && overviewLogState === 'ready') return;
+      overviewLogs = next;
+      overviewLogState = next.length ? 'ready' : 'empty';
+      renderRecentLogs();
+      renderLogBackdrops(document.querySelectorAll('[data-log-wall]'));
+      syncLogPauseButtons();
+    }).catch(() => {
+      if (overviewLogs.length) return;
+      overviewLogState = 'error';
+      renderRecentLogs();
+    }).finally(() => { overviewLogRequest = undefined; });
 }
 
 function severityRing(counts) {
@@ -321,7 +414,7 @@ async function render(animate = false) {
   const params = new URLSearchParams(location.search);
   const path = activePath();
   const navigation = [...document.querySelectorAll('nav [data-nav]')];
-  document.querySelector('#page-name').textContent = navigation.find(a => a.pathname === path)?.lastChild.textContent.trim() || 'Overview';
+  document.querySelector('#page-name').textContent = navigation.find(a => a.pathname === path)?.getAttribute('aria-label') || 'Overview';
   navigation.forEach(a => {
     if (a.pathname === path) a.setAttribute('aria-current','page');
     else a.removeAttribute('aria-current');
@@ -336,7 +429,17 @@ async function render(animate = false) {
     else if (path === '/pull-requests') markup = await pullRequests(params);
     else markup = overview();
     if (current !== generation) return;
+    const previousWall = path === '/' ? main.querySelector('[data-log-wall]') : null;
+    const previousLogs = path === '/' ? main.querySelector('.running-logs') : null;
     renderHTML(main, markup);
+    if (previousWall && previousLogs) {
+      main.querySelector('[data-log-wall]')?.replaceWith(previousWall);
+      main.querySelector('.running-logs')?.replaceWith(previousLogs);
+    } else if (path === '/') {
+      renderRecentLogs();
+      renderLogBackdrops(main.querySelectorAll('[data-log-wall]'));
+      syncLogPauseButtons();
+    }
     updateHeroScroll();
     prepareDoctorHero();
     if (animate) {
@@ -443,6 +546,29 @@ function navigate(url) {
   void render(true);
 }
 
+const sidebarViewport = matchMedia('(max-width: 620px)');
+const sidebarToggle = document.querySelector('.sidebar-toggle');
+const shell = document.querySelector('.shell');
+let desktopSidebarOpen = false;
+let mobileSidebarOpen = false;
+
+function syncSidebar() {
+  const open = sidebarViewport.matches ? mobileSidebarOpen : desktopSidebarOpen;
+  const label = open ? 'Collapse sidebar' : 'Expand sidebar';
+  shell.dataset.sidebarOpen = String(open);
+  sidebarToggle.setAttribute('aria-expanded', String(open));
+  sidebarToggle.setAttribute('aria-label', label);
+  sidebarToggle.title = label;
+}
+
+sidebarToggle.addEventListener('click', () => {
+  if (sidebarViewport.matches) mobileSidebarOpen = !mobileSidebarOpen;
+  else desktopSidebarOpen = !desktopSidebarOpen;
+  syncSidebar();
+});
+sidebarViewport.addEventListener('change', syncSidebar);
+syncSidebar();
+
 async function refresh() {
   const [fetched, fetchedServices, fetchedStats] = await Promise.all([
     api(`/api/incidents?limit=${incidentLimit}`), api('/api/services'), api('/api/stats')
@@ -453,6 +579,7 @@ async function refresh() {
   services = fetchedServices;
   stats = fetchedStats;
   renderBell();
+  void refreshRunningLogs();
 }
 
 function refreshSoon() {
@@ -509,9 +636,20 @@ function connect() {
 }
 
 document.addEventListener('click', async event => {
+  const pauseLogs = event.target.closest('[data-log-pause]');
+  if (pauseLogs) {
+    backdropPaused = !backdropPaused;
+    document.querySelectorAll('[data-log-wall]').forEach(wall => wall.classList.toggle('is-paused', backdropPaused));
+    syncLogPauseButtons();
+    return;
+  }
   const a = event.target.closest('a[data-nav]');
   if (a && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
     event.preventDefault();
+    if (sidebarViewport.matches && a.closest('#workspace-nav')) {
+      mobileSidebarOpen = false;
+      syncSidebar();
+    }
     navigate(a.href);
   }
   const resolve = event.target.closest('[data-resolve]');
